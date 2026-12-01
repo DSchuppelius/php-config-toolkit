@@ -8,16 +8,16 @@
     "packages": [
         {
             "name": "dschuppelius/php-error-toolkit",
-            "version": "v2.8.5",
+            "version": "v2.8.6",
             "source": {
                 "type": "git",
                 "url": "https://github.com/DSchuppelius/php-error-toolkit.git",
-                "reference": "f46937288424f4fbe4a934d356e6017d864c8d90"
+                "reference": "cdb568f811e4f2ffc295677bc6621ef546bd9d4b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/DSchuppelius/php-error-toolkit/zipball/f46937288424f4fbe4a934d356e6017d864c8d90",
-                "reference": "f46937288424f4fbe4a934d356e6017d864c8d90",
+                "url": "https://api.github.com/repos/DSchuppelius/php-error-toolkit/zipball/cdb568f811e4f2ffc295677bc6621ef546bd9d4b",
+                "reference": "cdb568f811e4f2ffc295677bc6621ef546bd9d4b",
                 "shasum": ""
             },
             "require": {
@@ -66,7 +66,7 @@
                 "issues": "https://github.com/DSchuppelius/php-error-toolkit/issues",
                 "source": "https://github.com/DSchuppelius/php-error-toolkit"
             },
-            "time": "2026-11-07T21:40:34+00:00"
+            "time": "2026-11-22T20:33:20+00:00"
         },
         {
             "name": "psr/log",
