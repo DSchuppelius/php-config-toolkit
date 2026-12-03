@@ -1,0 +1,7 @@
+# Bekannte Funde aus der Git-Historie, nur als Fingerabdruck
+# (commit:datei:regel:zeile), nie mit Wert. Diese Eintraege halten den
+# Volllauf des CI-Jobs "gitleaks" gruen. Ein NEUER Fund gehoert nicht hierher:
+# Wert austauschen und aus dem Commit nehmen, bevor er gepusht wird.
+
+# Kein Geheimnis: Name eines Konfigurationsschluessels in einer Testkonfiguration
+bc473d3851868dd0ac305613fd8a5ce788000f29:tests/test-configs/advancedvalid_config.json:generic-api-key:72
