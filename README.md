@@ -92,6 +92,12 @@ $command = $builder->buildJava('pdfbox', [
 // Ergebnis: "'java' -jar '/usr/local/lib/pdfbox-app.jar' 'export:text' '-i' '/path/to/input.pdf' '-o' '/path/to/output.txt'"
 // (Jar-Pfad aus javaExecutables.pdfbox.path; null, wenn das Jar nicht existiert)
 
+// Mehrere Argumente an einem Platzhalter: als Liste übergeben (jedes Element wird einzeln escaped)
+$command = $builder->build('tiffcp', [
+    '[INPUT]' => ['/path/a.tif', '/path/b.tif'],
+    '[OUTPUT]' => '/path/merged.tif'
+]);
+
 // Verfügbarkeit prüfen
 if ($builder->isAvailable('pdftotext')) {
     // Tool ist konfiguriert und verfügbar
@@ -103,6 +109,23 @@ $path = $builder->getPath('tesseract');
 // Convenience: Direkt aus Config-Dateien
 $builder = CommandBuilder::fromConfigFiles(['config/executables.json']);
 ```
+
+#### Strenger Modus
+
+Ohne weiteres Zutun bleibt das bisherige Verhalten erhalten: Ein Zeichenkettenwert, der wie eine fertig
+gequotete Tokenfolge aussieht (`'a' 'b'`), wird unverändert übernommen, und ein festes Argument der
+Konfiguration bleibt unescaped, sobald es `|`, `<` oder `>` enthält. Beides deutet den Inhalt - ein Dateiname
+der Form `'a' '-o' '/pfad'` wird so zu mehreren Argumenten, eine ImageMagick-Geometrie `3508x3508>` zur
+Umleitung.
+
+```php
+// Einmal beim Start, sobald alle Aufrufer mehrere Argumente als Liste übergeben:
+CommandBuilder::setStrictMode(true);
+```
+
+Im strengen Modus wird jeder Zeichenkettenwert als genau ein Argument escaped, und als Shell-Operator gilt
+nur noch ein festes Argument, das mit einem Operator beginnt (`2>&1`, `>/dev/null`, `| grep x`, `&&`).
+Listen als Platzhalterwert gelten in beiden Modi.
 
 ### Konfiguration validieren
 

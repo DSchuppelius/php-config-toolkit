@@ -176,7 +176,7 @@ abstract class ConfigAbstract {
      * Baut einen Shell-Befehl mit ersetzten Platzhaltern.
      *
      * @param string $name Name des Executables
-     * @param array<string, string> $replacements Platzhalter-Ersetzungen (z.B. ['[INPUT]' => 'file.pdf'])
+     * @param array<string, string|list<string>> $replacements Platzhalter-Ersetzungen (Liste = mehrere Argumente) (z.B. ['[INPUT]' => 'file.pdf'])
      * @param list<string> $extraArgs Zusätzliche Argumente
      * @return string|null Der vollständige Befehl oder null wenn nicht konfiguriert/verfügbar
      */
@@ -188,7 +188,7 @@ abstract class ConfigAbstract {
      * Baut einen Java-Befehl (java -jar ...) mit ersetzten Platzhaltern.
      *
      * @param string $name Name des Java-Executables
-     * @param array<string, string> $replacements Platzhalter-Ersetzungen
+     * @param array<string, string|list<string>> $replacements Platzhalter-Ersetzungen (Liste = mehrere Argumente)
      * @param list<string> $extraArgs Zusätzliche Argumente
      * @return string|null Der vollständige Befehl oder null wenn nicht konfiguriert
      */
