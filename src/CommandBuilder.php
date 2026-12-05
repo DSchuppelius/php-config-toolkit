@@ -30,6 +30,12 @@ use ERRORToolkit\Traits\ErrorLog;
 class CommandBuilder {
     use ErrorLog;
 
+    /**
+     * Strenger Modus (siehe {@see self::setStrictMode()}). Prozessweit, weil die Builder
+     * an mehreren Stellen entstehen (je Konfigurationsklasse einer).
+     */
+    private static bool $strictMode = false;
+
     private ConfigLoader $configLoader;
     private string $defaultSection;
     private bool $isWindows;
@@ -45,10 +51,43 @@ class CommandBuilder {
     }
 
     /**
+     * Schaltet den strengen Modus ein oder aus (Vorgabe: aus = bisheriges Verhalten).
+     *
+     * Der strenge Modus schliesst zwei Deutungen am Inhalt:
+     *
+     * 1. Platzhalterwerte: Bisher wird ein Zeichenkettenwert, der wie eine fertig gequotete
+     *    Tokenfolge aussieht ('a' 'b'), unveraendert in den Befehl uebernommen. Das kann der
+     *    Builder am Wert nicht von einer Nutzereingabe unterscheiden, die nur so aussieht -
+     *    ein Dateiname der Form 'a' '-o' '/pfad' wird dann zu mehreren Argumenten. Streng
+     *    wird jeder Zeichenkettenwert als GENAU EIN Argument escaped.
+     * 2. Feste Vorlagen-Argumente: Bisher bleibt jedes platzhalterfreie Argument unescaped,
+     *    das irgendwo |, < oder > enthaelt - auch eine ImageMagick-Geometrie wie
+     *    "3508x3508>", die die Shell dann als Umleitung liest. Streng gilt nur noch als
+     *    Operator, was mit einem beginnt (2>&1, >/dev/null, "| grep x", &&).
+     *
+     * Mehrere Argumente an einem Platzhalter uebergibt der Aufrufer ausdruecklich als Liste:
+     * ['[INPUT]' => ['/a.tif', '/b.tif']]. Listen gelten unabhaengig von diesem Schalter.
+     *
+     * Empfehlung: alle Aufrufer auf Listen umstellen und danach einmal beim Start
+     * CommandBuilder::setStrictMode(true) aufrufen.
+     */
+    public static function setStrictMode(bool $strict): void {
+        self::$strictMode = $strict;
+    }
+
+    /**
+     * Ob der strenge Modus gilt.
+     */
+    public static function isStrictMode(): bool {
+        return self::$strictMode;
+    }
+
+    /**
      * Baut einen Shell-Befehl aus der Konfiguration.
      *
      * @param string $name Name des Executables in der Konfiguration
-     * @param array<string, string> $replacements Platzhalter-Ersetzungen (z.B. ['[INPUT]' => '/path/to/file'])
+     * @param array<string, string|list<string>> $replacements Platzhalter-Ersetzungen (z.B. ['[INPUT]' => '/path/to/file']);
+     *        eine Liste steht fuer mehrere Argumente, jedes Element wird einzeln escaped
      * @param list<string> $extraArgs Zusätzliche Argumente die angehängt werden
      * @param string|null $section Config-Sektion (null = defaultSection)
      * @return string|null Der vollständige Befehl oder null wenn nicht konfiguriert
@@ -89,7 +128,7 @@ class CommandBuilder {
      * Baut einen Java-Befehl (java -jar ...) aus der Konfiguration.
      *
      * @param string $name Name des Java-Executables (z.B. 'pdfbox')
-     * @param array<string, string> $replacements Platzhalter-Ersetzungen
+     * @param array<string, string|list<string>> $replacements Platzhalter-Ersetzungen (Liste = mehrere Argumente)
      * @param list<string> $extraArgs Zusätzliche Argumente
      * @param string $javaSection Sektion für Java-Executables
      * @return string|null Der vollständige Befehl oder null wenn nicht konfiguriert
@@ -181,9 +220,15 @@ class CommandBuilder {
      * grundsätzlich neutralisiert werden, damit sie die Argumentstruktur nicht
      * verändern (keine Shell-Operatoren/Redirects/Command-Injection).
      *
+     * Mehrere Argumente an einem Platzhalter uebergibt der Aufrufer als Liste; jedes
+     * Element wird einzeln escaped (auch ein leeres), eine leere Liste laesst das
+     * Argument weg. Listen sind nur fuer Token erlaubt, die ausschliesslich aus dem
+     * Platzhalter bestehen.
+     *
      * @param array<int, mixed> $arguments Original-Argumente mit Platzhaltern
-     * @param array<string, string> $replacements Platzhalter-Ersetzungen
+     * @param array<string, string|list<string>> $replacements Platzhalter-Ersetzungen
      * @return list<string> Aufgelöste und escapte Argumente
+     * @throws \InvalidArgumentException Wenn eine Liste in einen eingebetteten oder vorgequoteten Platzhalter eingesetzt werden soll
      */
     private function resolveArguments(array $arguments, array $replacements): array {
         $resolved = [];
@@ -193,6 +238,15 @@ class CommandBuilder {
 
             // Fall B: Token besteht ausschließlich aus einem Platzhalter (z.B. "[INPUT]").
             if (array_key_exists($arg, $replacements)) {
+                // Ausdrueckliche Argumentliste des Aufrufers: jedes Element genau ein Token,
+                // keine Deutung des Inhalts.
+                if (is_array($replacements[$arg])) {
+                    foreach ($replacements[$arg] as $element) {
+                        $resolved[] = escapeshellarg((string) $element);
+                    }
+                    continue;
+                }
+
                 $value = (string) $replacements[$arg];
                 $trimmed = trim($value);
 
@@ -207,10 +261,13 @@ class CommandBuilder {
                     continue;
                 }
 
-                // Vom Aufrufer bereits korrekt shell-escapte Token-Sequenz übernehmen
+                // Altverhalten: vom Aufrufer bereits shell-escapte Token-Sequenz übernehmen
                 // (z.B. implode(' ', array_map('escapeshellarg', $files)) für mehrere
-                // Eingabedateien). Per Konstruktion injection-sicher.
-                if ($this->isShellQuotedSequence($trimmed)) {
+                // Eingabedateien). Kein Ausbruch aus der Shell, aber am Wert nicht von einer
+                // Nutzereingabe zu unterscheiden, die nur so aussieht (Aufspaltung in mehrere
+                // Argumente) - im strengen Modus abgeschaltet, Ersatz ist die Liste oben.
+                if (!self::$strictMode && $this->isShellQuotedSequence($trimmed)) {
+                    $this->logDebug('Gequotete Tokenfolge unveraendert uebernommen (Altverhalten); mehrere Argumente besser als Liste uebergeben');
                     $resolved[] = $trimmed;
                     continue;
                 }
@@ -224,6 +281,9 @@ class CommandBuilder {
             $quotedInner = $this->unwrapQuotedPlaceholder($arg, $replacements);
             if ($quotedInner !== null) {
                 $quote = $arg[0];
+                if (is_array($replacements[$quotedInner])) {
+                    throw new \InvalidArgumentException("Argumentliste fuer den vorgequoteten Platzhalter '$quotedInner' nicht moeglich");
+                }
                 $value = (string) $replacements[$quotedInner];
                 // Wert quote-sicher einsetzen, die vom Autor gesetzten Quotes beibehalten.
                 $resolved[] = $quote . $this->escapeInsideQuotes($value, $quote) . $quote;
@@ -251,9 +311,13 @@ class CommandBuilder {
             // sodass eingesetzte Werte nicht aus dem Argument ausbrechen können.
             $out = $arg;
             foreach ($replacements as $placeholder => $value) {
-                if ($placeholder !== '') {
-                    $out = str_replace($placeholder, (string) $value, $out);
+                if ($placeholder === '' || !str_contains($out, $placeholder)) {
+                    continue;
                 }
+                if (is_array($value)) {
+                    throw new \InvalidArgumentException("Argumentliste fuer den eingebetteten Platzhalter '$placeholder' in '$arg' nicht moeglich");
+                }
+                $out = str_replace($placeholder, (string) $value, $out);
             }
             $resolved[] = escapeshellarg($out);
         }
@@ -265,7 +329,7 @@ class CommandBuilder {
      * Erkennt einen vom Autor gequoteten Einzelplatzhalter ('[X]' oder "[X]") und gibt
      * den inneren Platzhalter-Schlüssel zurück, sofern dieser in den Ersetzungen existiert.
      *
-     * @param array<string, string> $replacements
+     * @param array<string, string|list<string>> $replacements
      * @return string|null Der innere Platzhalter oder null, wenn kein solcher Fall vorliegt.
      */
     private function unwrapQuotedPlaceholder(string $arg, array $replacements): ?string {
@@ -322,7 +386,8 @@ class CommandBuilder {
      * Prüft ob ein Argument nicht escaped werden soll.
      *
      * Überspringt Escaping wenn:
-     * - Shell-Operatoren enthalten sind (2>&1, |, >, <)
+     * - Shell-Operatoren enthalten sind (2>&1, |, >, <); im strengen Modus nur, wenn das
+     *   Argument mit dem Operator beginnt
      * - Der Wert bereits escaped aussieht (beginnt mit ' oder ")
      * - Mehrere escapte Werte enthalten sind (z.B. '/file1' '/file2')
      * - Null-Devices verwendet werden (/dev/null, NUL)
@@ -330,8 +395,13 @@ class CommandBuilder {
      * Berücksichtigt plattformspezifische Unterschiede (Linux/Windows).
      */
     private function shouldSkipEscaping(string $arg): bool {
-        // Shell-Operatoren (plattformübergreifend)
-        if (
+        // Strenger Modus: Operator ist nur, was mit einem beginnt. Ein Argument, das |, <
+        // oder > nur enthaelt (z.B. die Geometrie "3508x3508>"), wird escaped.
+        if (self::$strictMode) {
+            if (preg_match('/^(?:\d*>>?|\d*<|&>>?|\|\|?|&&|;)/', $arg) === 1) {
+                return true;
+            }
+        } elseif (
             str_contains($arg, '2>&1')
             || str_contains($arg, '|')
             || str_contains($arg, '>')
@@ -340,11 +410,12 @@ class CommandBuilder {
             return true;
         }
 
-        // Null-Devices - plattformspezifisch
-        if (!$this->isWindows && str_contains($arg, '/dev/null')) {
+        // Null-Devices - plattformspezifisch (streng: nur als Ziel eines Operators, s.o.;
+        // ein alleinstehendes /dev/null bleibt auch escaped derselbe Pfad)
+        if (!self::$strictMode && !$this->isWindows && str_contains($arg, '/dev/null')) {
             return true;
         }
-        if ($this->isWindows && preg_match('/\bNUL\b/i', $arg)) {
+        if (!self::$strictMode && $this->isWindows && preg_match('/\bNUL\b/i', $arg)) {
             return true;
         }
 
