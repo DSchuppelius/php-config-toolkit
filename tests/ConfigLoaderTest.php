@@ -6,8 +6,12 @@ namespace Tests;
 
 use ConfigToolkit\ConfigLoader;
 use ERRORToolkit\Factories\ConsoleLoggerFactory;
+use ERRORToolkit\LoggerRegistry;
 use Exception;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use ReflectionProperty;
+use Stringable;
 
 class ConfigLoaderTest extends TestCase {
     private string $validConfigPath;
@@ -291,6 +295,53 @@ class ConfigLoaderTest extends TestCase {
             @chmod($tempFile, 0644);
             unlink($tempFile);
             ConfigLoader::resetInstance('unreadable');
+        }
+    }
+
+    /**
+     * Überschreibt eine Datei den Schlüssel einer anderen, nennt die Warnung Sektion,
+     * Schlüssel und Dateien - aber keinen der beiden Werte (Zugangsdaten).
+     */
+    public function test_override_warning_names_key_and_files_but_no_values(): void {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'override_' . uniqid();
+        mkdir($dir);
+        foreach (['basis' => 'probewert-alt', 'lokal' => 'probewert-neu'] as $name => $value) {
+            file_put_contents("$dir/$name.json", json_encode(['database' => [['key' => 'password', 'value' => $value, 'enabled' => true]]]));
+        }
+        $logger = new class extends AbstractLogger {
+            public string $lines = '';
+
+            public function log($level, string|Stringable $message, array $context = []): void {
+                $this->lines .= "$level: $message\n";
+            }
+        };
+
+        try {
+            $loader = ConfigLoader::create($logger);
+            $loader->loadConfigFiles(["$dir/basis.json", "$dir/lokal.json"]);
+
+            $this->assertSame('probewert-neu', $loader->get('database', 'password'));
+        } finally {
+            array_map('unlink', glob("$dir/*.json") ?: []);
+            rmdir($dir);
+            LoggerRegistry::resetLogger();
+            (new ReflectionProperty(ConfigLoader::class, 'logger'))->setValue(null, null);
+        }
+
+        $this->assertMatchesRegularExpression("/^warning: .*'database'.*'password'.*basis\\.json.*lokal\\.json/m", $logger->lines);
+        $this->assertStringNotContainsString('probewert', $logger->lines);
+    }
+
+    public function test_json_error_names_the_file(): void {
+        $file = (string) tempnam(sys_get_temp_dir(), 'kaputt_');
+        file_put_contents($file, '{"Section": [');
+
+        try {
+            $this->expectException(Exception::class);
+            $this->expectExceptionMessage($file);
+            ConfigLoader::create()->loadConfigFile($file, true);
+        } finally {
+            unlink($file);
         }
     }
 }
