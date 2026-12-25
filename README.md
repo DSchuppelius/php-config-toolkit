@@ -1,6 +1,6 @@
 # PHP Config Toolkit
 
-[![PHP Version](https://img.shields.io/badge/PHP-8.0%20--%208.5-blue.svg)](https://php.net)
+[![PHP Version](https://img.shields.io/badge/PHP-8.2%20--%208.6-blue.svg)](https://php.net)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Ein JSON-basiertes Konfigurationsverwaltungs-Toolkit mit Plugin-basierter Architektur für verschiedene Konfigurationsdateiformate.
@@ -26,7 +26,7 @@ composer require dschuppelius/php-config-toolkit
 
 ## Anforderungen
 
-- PHP 8.0 - 8.5
+- PHP 8.2 - 8.6
 - [dschuppelius/php-error-toolkit](https://github.com/DSchuppelius/php-error-toolkit) ^2.1
 
 ## Verwendung
