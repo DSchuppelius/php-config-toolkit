@@ -31,10 +31,10 @@ class CommandBuilder {
     use ErrorLog;
 
     /**
-     * Strenger Modus (siehe {@see self::setStrictMode()}). Prozessweit, weil die Builder
-     * an mehreren Stellen entstehen (je Konfigurationsklasse einer).
+     * Strenger Modus (siehe {@see self::setStrictMode()}), Vorgabe: ein. Prozessweit, weil
+     * die Builder an mehreren Stellen entstehen (je Konfigurationsklasse einer).
      */
-    private static bool $strictMode = false;
+    private static bool $strictMode = true;
 
     private ConfigLoader $configLoader;
     private string $defaultSection;
@@ -51,25 +51,25 @@ class CommandBuilder {
     }
 
     /**
-     * Schaltet den strengen Modus ein oder aus (Vorgabe: aus = bisheriges Verhalten).
+     * Schaltet den strengen Modus ein (Vorgabe) oder aus.
      *
-     * Der strenge Modus schliesst zwei Deutungen am Inhalt:
+     * Der strenge Modus schließt zwei Deutungen am Inhalt:
      *
-     * 1. Platzhalterwerte: Bisher wird ein Zeichenkettenwert, der wie eine fertig gequotete
-     *    Tokenfolge aussieht ('a' 'b'), unveraendert in den Befehl uebernommen. Das kann der
-     *    Builder am Wert nicht von einer Nutzereingabe unterscheiden, die nur so aussieht -
-     *    ein Dateiname der Form 'a' '-o' '/pfad' wird dann zu mehreren Argumenten. Streng
-     *    wird jeder Zeichenkettenwert als GENAU EIN Argument escaped.
-     * 2. Feste Vorlagen-Argumente: Bisher bleibt jedes platzhalterfreie Argument unescaped,
-     *    das irgendwo |, < oder > enthaelt - auch eine ImageMagick-Geometrie wie
-     *    "3508x3508>", die die Shell dann als Umleitung liest. Streng gilt nur noch als
-     *    Operator, was mit einem beginnt (2>&1, >/dev/null, "| grep x", &&).
+     * 1. Platzhalterwerte: Jeder Zeichenkettenwert wird als GENAU EIN Argument escaped. Ohne
+     *    den strengen Modus geht ein Wert, der wie eine fertig gequotete Tokenfolge aussieht
+     *    ('a' 'b'), unverändert in den Befehl. Der Builder kann das am Wert nicht von einer
+     *    Nutzereingabe unterscheiden, die nur so aussieht - ein Dateiname der Form
+     *    'a' '-o' '/pfad' wird dann zu mehreren Argumenten.
+     * 2. Feste Vorlagen-Argumente: Als Shell-Operator gilt nur, was mit einem beginnt
+     *    (2>&1, >/dev/null, "| grep x", &&). Ohne den strengen Modus bleibt jedes
+     *    platzhalterfreie Argument unescaped, das irgendwo |, < oder > enthält - auch eine
+     *    ImageMagick-Geometrie wie "3508x3508>", die die Shell dann als Umleitung liest.
      *
-     * Mehrere Argumente an einem Platzhalter uebergibt der Aufrufer ausdruecklich als Liste:
-     * ['[INPUT]' => ['/a.tif', '/b.tif']]. Listen gelten unabhaengig von diesem Schalter.
+     * Mehrere Argumente an einem Platzhalter übergibt der Aufrufer ausdrücklich als Liste:
+     * ['[INPUT]' => ['/a.tif', '/b.tif']]. Listen gelten unabhängig von diesem Schalter.
      *
-     * Empfehlung: alle Aufrufer auf Listen umstellen und danach einmal beim Start
-     * CommandBuilder::setStrictMode(true) aufrufen.
+     * Abschalten nur als Übergang für Aufrufer, die noch eine selbst gequotete Tokenfolge als
+     * Zeichenkette übergeben: einmal beim Start CommandBuilder::setStrictMode(false).
      */
     public static function setStrictMode(bool $strict): void {
         self::$strictMode = $strict;
@@ -261,11 +261,11 @@ class CommandBuilder {
                     continue;
                 }
 
-                // Altverhalten: vom Aufrufer bereits shell-escapte Token-Sequenz übernehmen
-                // (z.B. implode(' ', array_map('escapeshellarg', $files)) für mehrere
-                // Eingabedateien). Kein Ausbruch aus der Shell, aber am Wert nicht von einer
-                // Nutzereingabe zu unterscheiden, die nur so aussieht (Aufspaltung in mehrere
-                // Argumente) - im strengen Modus abgeschaltet, Ersatz ist die Liste oben.
+                // Altverhalten, nur bei abgeschaltetem strengen Modus: vom Aufrufer bereits
+                // shell-escapte Token-Sequenz übernehmen (z.B. implode(' ',
+                // array_map('escapeshellarg', $files)) für mehrere Eingabedateien). Kein
+                // Ausbruch aus der Shell, aber am Wert nicht von einer Nutzereingabe zu
+                // unterscheiden, die nur so aussieht. Ersatz ist die Liste oben.
                 if (!self::$strictMode && $this->isShellQuotedSequence($trimmed)) {
                     $this->logDebug('Gequotete Tokenfolge unveraendert uebernommen (Altverhalten); mehrere Argumente besser als Liste uebergeben');
                     $resolved[] = $trimmed;
@@ -386,11 +386,11 @@ class CommandBuilder {
      * Prüft ob ein Argument nicht escaped werden soll.
      *
      * Überspringt Escaping wenn:
-     * - Shell-Operatoren enthalten sind (2>&1, |, >, <); im strengen Modus nur, wenn das
-     *   Argument mit dem Operator beginnt
+     * - Das Argument mit einem Shell-Operator beginnt (2>&1, |, >, <, &&, ;); bei
+     *   abgeschaltetem strengen Modus schon, wenn es einen Operator nur enthält
      * - Der Wert bereits escaped aussieht (beginnt mit ' oder ")
      * - Mehrere escapte Werte enthalten sind (z.B. '/file1' '/file2')
-     * - Null-Devices verwendet werden (/dev/null, NUL)
+     * - Null-Devices verwendet werden (/dev/null, NUL), nur bei abgeschaltetem strengen Modus
      *
      * Berücksichtigt plattformspezifische Unterschiede (Linux/Windows).
      */

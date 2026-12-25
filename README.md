@@ -112,20 +112,19 @@ $builder = CommandBuilder::fromConfigFiles(['config/executables.json']);
 
 #### Strenger Modus
 
-Ohne weiteres Zutun bleibt das bisherige Verhalten erhalten: Ein Zeichenkettenwert, der wie eine fertig
-gequotete Tokenfolge aussieht (`'a' 'b'`), wird unverändert übernommen, und ein festes Argument der
-Konfiguration bleibt unescaped, sobald es `|`, `<` oder `>` enthält. Beides deutet den Inhalt - ein Dateiname
-der Form `'a' '-o' '/pfad'` wird so zu mehreren Argumenten, eine ImageMagick-Geometrie `3508x3508>` zur
-Umleitung.
+Der strenge Modus ist die Vorgabe: Jeder Zeichenkettenwert wird als genau ein Argument escaped, und als
+Shell-Operator gilt nur ein festes Argument der Konfiguration, das mit einem Operator beginnt (`2>&1`,
+`>/dev/null`, `| grep x`, `&&`). Mehrere Argumente an einem Platzhalter übergibt der Aufrufer als Liste.
 
 ```php
-// Einmal beim Start, sobald alle Aufrufer mehrere Argumente als Liste übergeben:
-CommandBuilder::setStrictMode(true);
+// Nur als Übergang für Aufrufer, die eine selbst gequotete Tokenfolge als Zeichenkette übergeben:
+CommandBuilder::setStrictMode(false);
 ```
 
-Im strengen Modus wird jeder Zeichenkettenwert als genau ein Argument escaped, und als Shell-Operator gilt
-nur noch ein festes Argument, das mit einem Operator beginnt (`2>&1`, `>/dev/null`, `| grep x`, `&&`).
-Listen als Platzhalterwert gelten in beiden Modi.
+Abgeschaltet deutet der Builder den Inhalt: Ein Zeichenkettenwert, der wie eine fertig gequotete Tokenfolge
+aussieht (`'a' 'b'`), wird unverändert übernommen, und ein festes Argument bleibt unescaped, sobald es `|`, `<`
+oder `>` enthält. Ein Dateiname der Form `'a' '-o' '/pfad'` wird so zu mehreren Argumenten, eine
+ImageMagick-Geometrie `3508x3508>` zur Umleitung. Listen als Platzhalterwert gelten in beiden Modi.
 
 ### Konfiguration validieren
 
