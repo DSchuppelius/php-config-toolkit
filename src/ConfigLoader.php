@@ -109,10 +109,11 @@ final class ConfigLoader {
         $data = json_decode($jsonContent, true);
 
         if (json_last_error() !== JSON_ERROR_NONE) {
+            $message = "Fehler beim Parsen der JSON-Konfiguration: " . json_last_error_msg() . " ($realPath)";
             if ($throwException) {
-                $this->logErrorAndThrow(Exception::class, "Fehler beim Parsen der JSON-Konfiguration: " . json_last_error_msg());
+                $this->logErrorAndThrow(Exception::class, $message);
             }
-            return $this->logErrorAndReturn(false, "Fehler beim Parsen der JSON-Konfiguration: " . json_last_error_msg());
+            return $this->logErrorAndReturn(false, $message);
         }
 
         try {
@@ -132,12 +133,12 @@ final class ConfigLoader {
             }
 
             foreach ($ingest['overrides'] as $override) {
+                // Ohne die Werte: In Konfigurationsdateien stehen Zugangsdaten, und in der fertigen
+                // Meldung erkennt sie kein Logger mehr
                 $this->logWarning(sprintf(
-                    "Überschreibung: Sektion '%s', Key '%s' wird von '%s' auf '%s' geändert (Datei: %s -> %s)",
+                    "Überschreibung: Sektion '%s', Key '%s' erhält einen anderen Wert (Datei: %s -> %s)",
                     $override['section'],
                     $override['key'] ?? '(Skalarer Wert)',
-                    $this->formatValue($override['originalValue']),
-                    $this->formatValue($override['newValue']),
                     basename($override['originalFile']),
                     basename($override['newFile'])
                 ));
@@ -250,25 +251,6 @@ final class ConfigLoader {
         }
 
         return $value;
-    }
-
-    /**
-     * Formatiert einen Wert für die Log-Ausgabe.
-     *
-     * @param mixed $value Der zu formatierende Wert
-     * @return string Der formatierte Wert
-     */
-    private function formatValue(mixed $value): string {
-        if ($value === null) {
-            return 'null';
-        }
-        if (is_bool($value)) {
-            return $value ? 'true' : 'false';
-        }
-        if (is_array($value)) {
-            return (string) json_encode($value);
-        }
-        return (string) $value;
     }
 
     /**

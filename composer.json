@@ -38,8 +38,12 @@
         "phpstan/phpstan": "^2.1"
     },
     "require": {
-        "php": ">=8.0 <8.6",
+        "php": ">=8.2 <8.7",
         "dschuppelius/php-error-toolkit": "^2.8.1"
+    },
+    "conflict": {
+        "daniel-jorg-schuppelius/php-pdf-toolkit": "<0.34.0",
+        "dschuppelius/php-common-toolkit": "<2.19.1"
     },
     "scripts": {
         "test": "vendor/bin/phpunit",

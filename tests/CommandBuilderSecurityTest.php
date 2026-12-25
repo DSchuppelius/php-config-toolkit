@@ -63,6 +63,7 @@ class CommandBuilderSecurityTest extends TestCase {
     }
 
     protected function tearDown(): void {
+        CommandBuilder::setStrictMode(true);
         ConfigLoader::resetInstance();
         if (file_exists($this->tempConfig)) {
             unlink($this->tempConfig);
@@ -140,7 +141,9 @@ class CommandBuilderSecurityTest extends TestCase {
 
     public function test_pre_escaped_multi_value_sequence_is_preserved(): void {
         // Muster wie beim tiffcp-Merge: der Aufrufer escaped jede Datei einzeln
-        // und übergibt sie als eine Sequenz an einen einzelnen Platzhalter.
+        // und übergibt sie als eine Sequenz an einen einzelnen Platzhalter. Nur noch bei
+        // abgeschaltetem strengen Modus; Ersatz ist die Liste (CommandBuilderStrictModeTest).
+        CommandBuilder::setStrictMode(false);
         $files = ['/tmp/a.tif', '/tmp/b c.tif', "/tmp/o'brien.tif"];
         $value = implode(' ', array_map('escapeshellarg', $files));
 
@@ -155,6 +158,7 @@ class CommandBuilderSecurityTest extends TestCase {
     }
 
     public function test_pre_escaped_single_value_is_preserved(): void {
+        CommandBuilder::setStrictMode(false);
         $value = escapeshellarg('/tmp/single.tif');
         $command = $this->builder()->build('plain', ['[INPUT]' => $value]);
 

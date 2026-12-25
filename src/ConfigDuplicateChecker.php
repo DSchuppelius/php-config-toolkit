@@ -187,7 +187,7 @@ class ConfigDuplicateChecker {
         $data = json_decode((string) $jsonContent, true);
 
         if (json_last_error() !== JSON_ERROR_NONE) {
-            $this->logError("Fehler beim Parsen der JSON-Datei: " . json_last_error_msg());
+            $this->logError("Fehler beim Parsen der JSON-Datei: " . json_last_error_msg() . " ({$filePath})");
             return null;
         }
 

@@ -12,16 +12,18 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use Composer\Autoload\ClassLoader;
 use ConfigToolkit\{CommandBuilder, ConfigLoader};
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
 /**
  * Argumentlisten als Platzhalterwert und strenger Modus des CommandBuilder.
  *
  * Ein Wert, der wie eine gequotete Tokenfolge aussieht, darf die Zahl der Argumente
- * nicht veraendern, wenn der Aufrufer ihn als Liste uebergibt oder der strenge Modus
- * gilt. Das Altverhalten (Uebernahme) bleibt ohne Schalter erhalten.
+ * nicht veraendern: Der strenge Modus ist die Vorgabe, mehrere Argumente kommen als Liste.
+ * Das Altverhalten (Uebernahme) gilt nur noch nach setStrictMode(false).
  */
 class CommandBuilderStrictModeTest extends TestCase {
     /** Sieht aus wie drei fertig gequotete Argumente, ist aber EIN Dateiname. */
@@ -31,7 +33,7 @@ class CommandBuilderStrictModeTest extends TestCase {
 
     protected function setUp(): void {
         ConfigLoader::resetInstance();
-        CommandBuilder::setStrictMode(false);
+        CommandBuilder::setStrictMode(true);
 
         $this->tempConfig = sys_get_temp_dir() . '/cb_strict_config_' . getmypid() . '.json';
         $config = [
@@ -72,7 +74,7 @@ class CommandBuilderStrictModeTest extends TestCase {
     }
 
     protected function tearDown(): void {
-        CommandBuilder::setStrictMode(false);
+        CommandBuilder::setStrictMode(true);
         ConfigLoader::resetInstance();
         if (file_exists($this->tempConfig)) {
             unlink($this->tempConfig);
@@ -84,6 +86,21 @@ class CommandBuilderStrictModeTest extends TestCase {
         $loader->loadConfigFile($this->tempConfig);
 
         return new CommandBuilder($loader);
+    }
+
+    /**
+     * Die Vorgabe gilt ab dem Laden der Klasse, deshalb in einem eigenen Prozess: hier hat
+     * setUp() den Schalter schon gesetzt.
+     */
+    public function test_strict_mode_is_the_default(): void {
+        $autoload = (string) (new ReflectionClass(ClassLoader::class))->getFileName();
+        $code = 'require ' . var_export(dirname($autoload, 2) . '/autoload.php', true) . ';'
+            . 'echo ConfigToolkit\\CommandBuilder::isStrictMode() ? "streng" : "alt";';
+
+        exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code), $output, $exitCode);
+
+        $this->assertSame(0, $exitCode);
+        $this->assertSame(['streng'], $output);
     }
 
     public function test_list_value_becomes_one_token_per_element(): void {
@@ -123,6 +140,7 @@ class CommandBuilderStrictModeTest extends TestCase {
     }
 
     public function test_legacy_mode_keeps_passing_quoted_sequence_through(): void {
+        CommandBuilder::setStrictMode(false);
         $this->assertFalse(CommandBuilder::isStrictMode());
 
         $command = $this->builder()->build('plain', ['[INPUT]' => self::LOOKALIKE, '[OUTPUT]' => 'o']);
@@ -145,6 +163,7 @@ class CommandBuilderStrictModeTest extends TestCase {
             $this->markTestSkipped('POSIX-Shell noetig');
         }
 
+        CommandBuilder::setStrictMode(false);
         $legacy = $this->builder()->build('argc', ['[INPUT]' => self::LOOKALIKE]);
         $this->assertNotNull($legacy);
         $this->assertSame('3', exec($legacy));
@@ -160,6 +179,8 @@ class CommandBuilderStrictModeTest extends TestCase {
     }
 
     public function test_legacy_mode_leaves_template_token_with_operator_character_unescaped(): void {
+        CommandBuilder::setStrictMode(false);
+
         $command = $this->builder()->build('geometry', ['[INPUT]' => 'in.png']);
 
         $this->assertNotNull($command);

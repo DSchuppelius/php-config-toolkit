@@ -39,7 +39,7 @@ class ConfigValidator {
         $data = json_decode((string) $jsonContent, true);
 
         if (json_last_error() !== JSON_ERROR_NONE) {
-            self::logErrorAndThrow(Exception::class, "Fehler beim Parsen der JSON-Konfiguration: " . json_last_error_msg());
+            self::logErrorAndThrow(Exception::class, "Fehler beim Parsen der JSON-Konfiguration: " . json_last_error_msg() . " ({$filePath})");
         }
 
         // Zentrale Typ-Erkennung – stellt sicher, dass die ConfigType-Plugins geladen sind,
