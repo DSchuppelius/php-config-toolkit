@@ -36,6 +36,18 @@ class CommandBuilder {
      */
     private static bool $strictMode = true;
 
+    /** Platzhalter in Vorlagen, z.B. [INPUT], [PDF-FILE], [OUTPUT_DIR]; nicht: Zeichenklassen wie [A-Z] */
+    private const PLACEHOLDER = '/\[[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]{2,})*\]/';
+
+    /** Feste Option, die üblicherweise einen Wert erwartet: -o, --outdir. "-dSAFER" oder "-quiet" sind keine */
+    private const OPTION_WITH_VALUE = '/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z0-9-]*)$/';
+
+    /** Umleitung, deren Ziel mit einem Platzhalter oder Pfad beginnt; PostScript ("<</PageSize ...") nicht */
+    private const REDIRECT_WITH_TARGET = '~^(\d*>>?|\d*<|&>>?)\s*([\[/.][^\s<>|&;]*)$~';
+
+    /** Weitere Operatoren am Anfang eines Arguments; "<" fehlt, damit beginnen auch PostScript und Markup */
+    private const OPERATOR_WITH_TEXT = '/^(?:\d*>|&>|\||&&|;)/';
+
     private ConfigLoader $configLoader;
     private string $defaultSection;
     private bool $isWindows;
@@ -53,7 +65,7 @@ class CommandBuilder {
     /**
      * Schaltet den strengen Modus ein (Vorgabe) oder aus.
      *
-     * Der strenge Modus schließt zwei Deutungen am Inhalt:
+     * Der strenge Modus schließt drei Deutungen am Inhalt:
      *
      * 1. Platzhalterwerte: Jeder Zeichenkettenwert wird als GENAU EIN Argument escaped. Ohne
      *    den strengen Modus geht ein Wert, der wie eine fertig gequotete Tokenfolge aussieht
@@ -64,6 +76,9 @@ class CommandBuilder {
      *    (2>&1, >/dev/null, "| grep x", &&). Ohne den strengen Modus bleibt jedes
      *    platzhalterfreie Argument unescaped, das irgendwo |, < oder > enthält - auch eine
      *    ImageMagick-Geometrie wie "3508x3508>", die die Shell dann als Umleitung liest.
+     * 3. Leere Argumente: Ein Wert aus zwei Anführungszeichen ('' oder "") oder nur aus Leerraum
+     *    wird übergeben, wie er ist. Ohne den strengen Modus stehen die Anführungszeichen für ein
+     *    leeres Argument - ein Passwort "" würde so zum leeren Passwort -, und Leerraum entfällt.
      *
      * Mehrere Argumente an einem Platzhalter übergibt der Aufrufer ausdrücklich als Liste:
      * ['[INPUT]' => ['/a.tif', '/b.tif']]. Listen gelten unabhängig von diesem Schalter.
@@ -120,7 +135,7 @@ class CommandBuilder {
             $command .= ' ' . implode(' ', $resolvedArgs);
         }
 
-        $this->logDebug("Command gebaut: $command");
+        $this->logDebug("Command gebaut: $path" . $this->describeTemplate($arguments, $extraArgs));
         return $command;
     }
 
@@ -164,7 +179,7 @@ class CommandBuilder {
             $command .= ' ' . implode(' ', $resolvedArgs);
         }
 
-        $this->logDebug("Java-Command gebaut: $command");
+        $this->logDebug("Java-Command gebaut: $jarPath" . $this->describeTemplate($arguments, $extraArgs));
         return $command;
     }
 
@@ -211,6 +226,19 @@ class CommandBuilder {
     }
 
     /**
+     * Beschreibt die Argumente für das Protokoll: die Vorlage statt der eingesetzten Werte,
+     * denn darunter sind Passwörter und Namen aus Nutzereingaben.
+     *
+     * @param array<int, mixed> $arguments
+     * @param list<string> $extraArgs
+     */
+    private function describeTemplate(array $arguments, array $extraArgs): string {
+        $template = implode(' ', array_map(static fn (mixed $arg): string => is_scalar($arg) ? (string) $arg : get_debug_type($arg), $arguments));
+
+        return ($template === '' ? '' : " mit Vorlage: $template") . ($extraArgs === [] ? '' : ' (und ' . count($extraArgs) . ' weitere)');
+    }
+
+    /**
      * Ersetzt Platzhalter in den Argumenten und escaped sie.
      *
      * Sicherheitsmodell: Das Argument-Template stammt aus der (vertrauenswürdigen)
@@ -225,6 +253,14 @@ class CommandBuilder {
      * Argument weg. Listen sind nur fuer Token erlaubt, die ausschliesslich aus dem
      * Platzhalter bestehen.
      *
+     * Eine leere Zeichenkette lässt das Argument ebenfalls weg - so schalten Aufrufer
+     * optionale Argumente ihrer Vorlage ab. Soll das Programm ein leeres Argument bekommen,
+     * übergibt der Aufrufer die Liste [''].
+     *
+     * Escapen schützt die Shell, nicht das Zielprogramm: Ein Wert mit führendem "-" bleibt
+     * für dieses eine Option. Dateinamen aus fremder Hand gehen deshalb absolut oder mit "./"
+     * hinein, oder die Vorlage trägt "--" vor dem Platzhalter.
+     *
      * @param array<int, mixed> $arguments Original-Argumente mit Platzhaltern
      * @param array<string, string|list<string>> $replacements Platzhalter-Ersetzungen
      * @return list<string> Aufgelöste und escapte Argumente
@@ -232,9 +268,13 @@ class CommandBuilder {
      */
     private function resolveArguments(array $arguments, array $replacements): array {
         $resolved = [];
+        $previous = '';
 
         foreach ($arguments as $arg) {
             $arg = (string) $arg;
+            $option = $previous;
+            $previous = $arg;
+            $this->warnAboutMissingPlaceholders($arg, $replacements);
 
             // Fall B: Token besteht ausschließlich aus einem Platzhalter (z.B. "[INPUT]").
             if (array_key_exists($arg, $replacements)) {
@@ -248,15 +288,20 @@ class CommandBuilder {
                 }
 
                 $value = (string) $replacements[$arg];
-                $trimmed = trim($value);
+                $trimmed = self::$strictMode ? $value : trim($value);
 
-                // Leerer Wert -> Argument weglassen (bisheriges Verhalten, z.B. [PERM] ohne Wert).
+                // Leerer Wert -> Argument weglassen: Die Vorlagen der Toolkits schalten so
+                // optionale Argumente ab. Nur Leerraum ist im strengen Modus ein Wert.
                 if ($trimmed === '') {
+                    if (preg_match(self::OPTION_WITH_VALUE, $option) === 1) {
+                        $this->logWarning("Leerer Wert für $arg nach der Option '$option': Das Argument entfällt");
+                    }
                     continue;
                 }
 
-                // Explizites Leerstring-Sentinel des Aufrufers ('' oder "") -> Shell-Leerstring.
-                if ($trimmed === "''" || $trimmed === '""') {
+                // Altverhalten, nur bei abgeschaltetem strengen Modus: '' und "" stehen für
+                // den Leerstring. Streng ist das ein Wert aus zwei Zeichen, Ersatz ist [''].
+                if (!self::$strictMode && ($trimmed === "''" || $trimmed === '""')) {
                     $resolved[] = "''";
                     continue;
                 }
@@ -285,6 +330,12 @@ class CommandBuilder {
                     throw new \InvalidArgumentException("Argumentliste fuer den vorgequoteten Platzhalter '$quotedInner' nicht moeglich");
                 }
                 $value = (string) $replacements[$quotedInner];
+                // cmd.exe kennt weder \" noch einfache Anführungszeichen als Quoting. Dort
+                // entfallen die Quotes der Vorlage, der Wert wird als ein Argument escaped.
+                if ($this->isWindows) {
+                    $resolved[] = escapeshellarg($value);
+                    continue;
+                }
                 // Wert quote-sicher einsetzen, die vom Autor gesetzten Quotes beibehalten.
                 $resolved[] = $quote . $this->escapeInsideQuotes($value, $quote) . $quote;
                 continue;
@@ -306,23 +357,63 @@ class CommandBuilder {
                 continue;
             }
 
+            // Umleitung mit Platzhalter als Ziel (z.B. ">[OUTPUT]"): Der Operator stammt aus der
+            // Vorlage und bleibt roh, das Ziel wird als ein Shell-Argument escaped.
+            if (preg_match(self::REDIRECT_WITH_TARGET, $arg, $redirect) === 1) {
+                $resolved[] = $redirect[1] . escapeshellarg($this->insertValues($redirect[2], $replacements));
+                continue;
+            }
+            if (preg_match(self::OPERATOR_WITH_TEXT, $arg) === 1) {
+                $this->logWarning("Shell-Operator mit Platzhalter wird als Text übergeben: $arg (Operator und Platzhalter in der Vorlage trennen)");
+            }
+
             // Fall D: Text mit eingebettetem Platzhalter (z.B. "--password=[PASS]").
             // Werte roh einsetzen, dann den GESAMTEN Token als ein Shell-Argument escapen,
             // sodass eingesetzte Werte nicht aus dem Argument ausbrechen können.
-            $out = $arg;
-            foreach ($replacements as $placeholder => $value) {
-                if ($placeholder === '' || !str_contains($out, $placeholder)) {
-                    continue;
-                }
-                if (is_array($value)) {
-                    throw new \InvalidArgumentException("Argumentliste fuer den eingebetteten Platzhalter '$placeholder' in '$arg' nicht moeglich");
-                }
-                $out = str_replace($placeholder, (string) $value, $out);
-            }
-            $resolved[] = escapeshellarg($out);
+            $resolved[] = escapeshellarg($this->insertValues($arg, $replacements));
         }
 
         return $resolved;
+    }
+
+    /**
+     * Setzt die Werte in den Text einer Vorlage ein. In einem Durchgang, damit ein Wert, der
+     * wie ein Platzhalter aussieht, nicht selbst wieder ersetzt wird.
+     *
+     * @param array<string, string|list<string>> $replacements
+     * @throws \InvalidArgumentException Wenn für einen eingebetteten Platzhalter eine Liste übergeben wurde
+     */
+    private function insertValues(string $template, array $replacements): string {
+        $values = [];
+        foreach ($replacements as $placeholder => $value) {
+            if ($placeholder === '' || !str_contains($template, $placeholder)) {
+                continue;
+            }
+            if (is_array($value)) {
+                throw new \InvalidArgumentException("Argumentliste für den eingebetteten Platzhalter '$placeholder' in '$template' nicht möglich");
+            }
+            $values[$placeholder] = (string) $value;
+        }
+
+        return strtr($template, $values);
+    }
+
+    /**
+     * Meldet Platzhalter der Vorlage, für die der Aufrufer keinen Wert übergeben hat - sie
+     * erreichen das Programm wörtlich. Geprüft wird die Vorlage, nie ein eingesetzter Wert.
+     *
+     * @param array<string, string|list<string>> $replacements
+     */
+    private function warnAboutMissingPlaceholders(string $arg, array $replacements): void {
+        if (preg_match_all(self::PLACEHOLDER, $arg, $matches) === 0) {
+            return;
+        }
+
+        foreach (array_unique($matches[0]) as $placeholder) {
+            if (!array_key_exists($placeholder, $replacements)) {
+                $this->logWarning("Kein Wert für den Platzhalter $placeholder übergeben, er geht wörtlich an das Programm");
+            }
+        }
     }
 
     /**

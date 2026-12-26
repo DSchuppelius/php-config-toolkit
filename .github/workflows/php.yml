@@ -61,8 +61,10 @@ jobs:
     - name: Static analysis (PHPStan)
       run: composer run-script lint
 
+    # Alle Voraussetzungen stellt der Runner: ein uebersprungener Test ist ein Fehler.
+    # Ausgenommen ist nur, was Windows braucht.
     - name: Run test suite
-      run: composer run-script test
+      run: composer run-script test -- --exclude-group windows --fail-on-skipped --display-skipped
 
   # Geheimnis-Suche: gitleaks prueft die Commits, die ein Push bzw. Pull Request
   # neu bringt. Die eigenen define()-Regeln stehen in .gitleaks.toml. Ohne

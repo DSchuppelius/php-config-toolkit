@@ -6,6 +6,7 @@ namespace Tests;
 
 use ConfigToolkit\{CommandBuilder, ConfigLoader};
 use ConfigToolkit\Contracts\Abstracts\ConfigAbstract;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -141,5 +142,59 @@ class ConfigAbstractTest extends TestCase {
         // Nicht konfiguriertes Executable sollte null zurückgeben
         $command = $config->buildCommand('nonexistent', ['[INPUT]' => 'test.txt']);
         $this->assertNull($command);
+    }
+
+    public function test_reset_instance_forgets_the_loaded_configuration(): void {
+        $dirs = [];
+        foreach (['d1' => 'old', 'd2' => 'k'] as $name => $key) {
+            $dirs[$name] = sys_get_temp_dir() . "/config_reset_{$name}_" . uniqid();
+            mkdir($dirs[$name]);
+            file_put_contents("{$dirs[$name]}/{$name}.json", json_encode(['S' => [['key' => $key, 'value' => $name]]]));
+        }
+
+        try {
+            TestConfig::getInstance($dirs['d1']);
+            TestConfig::resetInstance();
+
+            $this->assertSame(['k' => 'd2'], TestConfig::getInstance($dirs['d2'])->getSection('S'));
+        } finally {
+            foreach ($dirs as $name => $dir) {
+                unlink("$dir/$name.json");
+                rmdir($dir);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     */
+    #[DataProvider('looseSettingsProvider')]
+    public function test_getters_accept_values_of_any_type(array $values, bool $debug, string $level, ?string $path, string $type): void {
+        $dir = sys_get_temp_dir() . '/config_getter_' . uniqid();
+        mkdir($dir);
+        file_put_contents("$dir/a.json", json_encode([
+            'Debugging' => [['key' => 'debug', 'value' => $values['debug']]],
+            'Logging' => array_map(fn (string $key): array => ['key' => $key, 'value' => $values[$key]], ['level', 'path', 'log']),
+        ]));
+
+        try {
+            $config = TestConfig::getInstance($dir);
+
+            $this->assertSame([$debug, $level, $path, $type], [$config->isDebugEnabled(), $config->getLogLevel(), $config->getLogPath(), $config->getLogType()]);
+        } finally {
+            unlink("$dir/a.json");
+            rmdir($dir);
+        }
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, bool, string, ?string, string}>
+     */
+    public static function looseSettingsProvider(): array {
+        return [
+            'JSON-Typen' => [['debug' => true, 'level' => 'info', 'path' => '/tmp/a.log', 'log' => 'File'], true, 'info', '/tmp/a.log', 'File'],
+            'Text' => [['debug' => 'false', 'level' => 'info', 'path' => '/tmp/a.log', 'log' => 'File'], false, 'info', '/tmp/a.log', 'File'],
+            'falsche Typen' => [['debug' => ['x'], 'level' => 7, 'path' => 5, 'log' => ['x']], false, 'debug', null, 'null'],
+        ];
     }
 }

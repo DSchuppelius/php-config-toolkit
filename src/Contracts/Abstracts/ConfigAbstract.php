@@ -99,10 +99,12 @@ abstract class ConfigAbstract {
     }
 
     /**
-     * Setzt die Singleton-Instanz zurück (nützlich für Tests).
+     * Setzt die Singleton-Instanz samt ihrem ConfigLoader zurück (nützlich für Tests). Sonst
+     * mischte die nächste Instanz ihre Dateien in die bisherige Konfiguration.
      */
     public static function resetInstance(): void {
         unset(static::$instances[static::class]);
+        ConfigLoader::resetInstance(static::class);
     }
 
     // ----------------------------------------------------------
@@ -202,7 +204,8 @@ abstract class ConfigAbstract {
 
     /**
      * Gibt den konfigurierten Log-Level zurück.
-     * Bei aktiviertem Debug-Modus wird immer DEBUG zurückgegeben.
+     * Bei aktiviertem Debug-Modus wird immer DEBUG zurückgegeben. Vorgabe ohne Einstellung ist
+     * ebenfalls DEBUG - produktiv 'Logging'/'level' setzen.
      *
      * @return string PSR-3 LogLevel
      */
@@ -210,28 +213,34 @@ abstract class ConfigAbstract {
         if ($this->debugOverride === true) {
             return LogLevel::DEBUG;
         }
-        return $this->configLoader->get('Logging', 'level', LogLevel::DEBUG);
+        $level = $this->configLoader->get('Logging', 'level');
+
+        return is_string($level) ? $level : LogLevel::DEBUG;
     }
 
     /**
      * Gibt den konfigurierten Log-Pfad zurück.
      */
     public function getLogPath(): ?string {
-        return $this->configLoader->get('Logging', 'path');
+        $path = $this->configLoader->get('Logging', 'path');
+
+        return is_string($path) ? $path : null;
     }
 
     /**
      * Gibt den konfigurierten Log-Typ zurück.
      */
     public function getLogType(): string {
-        return $this->configLoader->get('Logging', 'log', 'null');
+        $type = $this->configLoader->get('Logging', 'log');
+
+        return is_string($type) ? $type : 'null';
     }
 
     /**
      * Prüft ob der Debug-Modus aktiviert ist.
      */
     public function isDebugEnabled(): bool {
-        return $this->debugOverride ?? $this->configLoader->get('Debugging', 'debug', false);
+        return $this->debugOverride ?? filter_var($this->configLoader->get('Debugging', 'debug'), FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

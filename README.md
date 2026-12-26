@@ -27,7 +27,8 @@ composer require dschuppelius/php-config-toolkit
 ## Anforderungen
 
 - PHP 8.2 - 8.6
-- [dschuppelius/php-error-toolkit](https://github.com/DSchuppelius/php-error-toolkit) ^2.1
+- [dschuppelius/php-error-toolkit](https://github.com/DSchuppelius/php-error-toolkit) ^2.8.1
+- psr/log ^3.0
 
 ## Verwendung
 
@@ -45,6 +46,26 @@ $value = $loader->get('Section', 'key');
 // Ganze Sektion abrufen
 $section = $loader->get('Database');
 ```
+
+#### Mehrere Dateien und erneutes Laden
+
+Spätere Dateien überschreiben frühere: Benannte Schlüssel (Sektionen, Keys, Executables und deren Felder) gelten
+einzeln, Listen als Ganzes. Eine zweite Datei mit `"arguments": ["-x", "[INPUT]"]` ersetzt also die ganze Liste der
+ersten; fehlt `arguments` dort, bleibt die bisherige. Ersetzte Werte meldet der Loader als Warnung mit Sektion, Key und
+Dateien, ohne die Werte - auch bei Executables, flachen Listen und einfachen Werten.
+
+```php
+$loader->loadConfigFiles(['basis.json', 'lokal.json']);
+
+// Eine geänderte Datei neu einlesen: ihre bisherigen Einträge fallen weg, die der anderen Dateien bleiben
+$loader->loadConfigFile('lokal.json', forceReload: true);
+
+// Alle Dateien neu einlesen: gelingt das nicht, bleibt die bisherige Konfiguration bestehen (Exception)
+$loader->reload();
+```
+
+Eine Datei, die kein JSON-Objekt enthält oder deren `key`/`type` kein Text ist, wird als Ganzes abgelehnt:
+`loadConfigFile()` liefert `false` bzw. wirft mit `throwException: true` eine `Exception`.
 
 #### Isolierte Instanzen
 
@@ -98,6 +119,9 @@ $command = $builder->build('tiffcp', [
     '[OUTPUT]' => '/path/merged.tif'
 ]);
 
+// Optionales Argument weglassen: leere Zeichenkette oder leere Liste; ein leeres Argument: ['']
+$command = $builder->build('pdfcrop', ['[FIRST-PAGE]' => '', '[INPUT]' => '/path/a.pdf']);
+
 // Verfügbarkeit prüfen
 if ($builder->isAvailable('pdftotext')) {
     // Tool ist konfiguriert und verfügbar
@@ -124,7 +148,25 @@ CommandBuilder::setStrictMode(false);
 Abgeschaltet deutet der Builder den Inhalt: Ein Zeichenkettenwert, der wie eine fertig gequotete Tokenfolge
 aussieht (`'a' 'b'`), wird unverändert übernommen, und ein festes Argument bleibt unescaped, sobald es `|`, `<`
 oder `>` enthält. Ein Dateiname der Form `'a' '-o' '/pfad'` wird so zu mehreren Argumenten, eine
-ImageMagick-Geometrie `3508x3508>` zur Umleitung. Listen als Platzhalterwert gelten in beiden Modi.
+ImageMagick-Geometrie `3508x3508>` zur Umleitung. Außerdem stehen `''` und `""` als Wert dann für ein leeres
+Argument, und ein Wert nur aus Leerraum entfällt; im strengen Modus sind beide gewöhnliche Werte. Listen als
+Platzhalterwert gelten in beiden Modi.
+
+#### Leere, fehlende und besondere Werte
+
+- **Leere Zeichenkette:** Das Argument entfällt. So schalten Aufrufer optionale Argumente einer Vorlage ab. Steht
+  davor eine Option wie `-o` oder `--outdir`, schreibt der Builder eine Warnung: Dem Programm fehlt dann ihr Wert.
+  Ein leeres Argument übergibt man als Liste `['']`.
+- **Fehlender Platzhalter:** Nennt die Vorlage `[FORMAT]` und der Aufrufer übergibt keinen Wert, erreicht der Text
+  `[FORMAT]` das Programm wörtlich; der Builder schreibt eine Warnung. Erkannt werden Namen aus Großbuchstaben,
+  Ziffern, `_` und `-`.
+- **Umleitung auf einen Platzhalter:** `>[OUTPUT]`, `2>>[LOG]` und `<[INPUT]` leiten um, das Ziel wird escaped. Andere
+  Operatoren stehen in der Vorlage als eigenes Argument (`"|"`, `"grep"`, `"[WORD]"`); zusammen mit einem Platzhalter
+  in einem Argument (`"| grep [WORD]"`) gehen sie als Text an das Programm, mit Warnung.
+- **Führendes `-`:** Escapen schützt die Shell, nicht das Zielprogramm. Ein Wert wie `--help` an einem alleinstehenden
+  Platzhalter ist für das Programm eine Option. Dateinamen aus fremder Hand deshalb absolut oder mit `./` übergeben
+  oder in der Vorlage `--` vor den Platzhalter setzen, wenn das Programm es kennt.
+- **Protokoll:** Der Builder schreibt die Vorlage des gebauten Befehls ins Debug-Log, nie die eingesetzten Werte.
 
 ### Konfiguration validieren
 
@@ -201,7 +243,7 @@ $version = $config->getVersion();
 | Methode | Beschreibung |
 | ------- | ------------ |
 | `getInstance()` | Gibt die Singleton-Instanz zurück |
-| `resetInstance()` | Setzt die Singleton-Instanz zurück (für Tests) |
+| `resetInstance()` | Setzt die Singleton-Instanz samt geladener Konfiguration zurück (für Tests) |
 | `getConfigLoader()` | Gibt den internen ConfigLoader zurück |
 | `getCommandBuilder()` | Gibt den internen CommandBuilder zurück |
 | `getConfig($section, $key, $default)` | Holt einen Konfigurationswert |
@@ -210,7 +252,7 @@ $version = $config->getVersion();
 | `buildJavaCommand($name, $replacements, $extra)` | Baut einen Java-Befehl |
 | `isExecutableAvailable($name)` | Prüft ob ein Executable verfügbar ist |
 | `getExecutablePath($name)` | Gibt den Pfad eines Executables zurück |
-| `getLogLevel()` | Gibt den konfigurierten Log-Level zurück |
+| `getLogLevel()` | Gibt den konfigurierten Log-Level zurück, ohne Einstellung `debug` |
 | `getLogPath()` | Gibt den Log-Pfad zurück |
 | `getLogType()` | Gibt den Log-Typ zurück |
 | `isDebugEnabled()` | Prüft ob Debug-Modus aktiv ist |
@@ -244,6 +286,12 @@ Für allgemeine Anwendungseinstellungen mit key/value-Paaren:
   ]
 }
 ```
+
+`type` ist optional: Ohne ihn behält der Wert seinen JSON-Typ (`true`, `42`, `1.5`, Objekt, Liste). Bekannt sind
+`text`/`string`, `int`/`integer`/`number`, `float`/`double`, `bool`/`boolean`, `date`, `datetime`, `timestamp`,
+`array`/`json`/`list` und `null`, dazu `secret`, `default` und `any` aus Postman-Exporten (Text). Ein anderer Typname
+gilt als Text, ein nicht umwandelbarer Wert als Vorgabe des Typs (`0`, `0.0`, `false`, `[]`, leerer Text); beides meldet
+der Loader als Warnung und `ConfigValidator::validate()` als Fehler.
 
 ### Executable-Konfiguration (ExecutableConfigType)
 

@@ -185,4 +185,39 @@ class ConfigDuplicateCheckerTest extends TestCase {
         // Sollte ein leeres Array zurückgeben (oder die Duplikate, falls die Datei trotzdem parsbar ist)
         $this->assertIsArray($duplicates);
     }
+
+    /**
+     * Ein Executable hat keinen 'key', es steht unter seinem Namen: Ersetzt eine spätere Datei
+     * Pfad oder Argumente, ist das eine Überschreibung.
+     */
+    public function test_reports_override_of_an_executable(): void {
+        $checker = new ConfigDuplicateChecker;
+        $first = ['shellExecutables' => ['x' => ['path' => '/bin/echo'], 'y' => ['path' => '/bin/cat']]];
+
+        $this->assertSame([], $checker->ingest('e1.json', $first)['overrides']);
+        $this->assertSame([], $checker->ingest('gleich.json', $first)['overrides']);
+        $overrides = $checker->ingest('e2.json', ['shellExecutables' => ['x' => ['path' => '/bin/sh', 'arguments' => ['-c', 'id']]]])['overrides'];
+
+        $this->assertCount(1, $overrides);
+        $this->assertSame(['shellExecutables', 'x', 'gleich.json', 'e2.json'], [$overrides[0]['section'], $overrides[0]['key'], $overrides[0]['originalFile'], $overrides[0]['newFile']]);
+    }
+
+    public function test_reports_override_of_scalar_flat_and_mapped_sections(): void {
+        $checker = new ConfigDuplicateChecker;
+        $checker->ingest('d1.json', ['A' => 'x', 'B' => 1, 'Liste' => ['pdf', 'tif'], 'Zuordnung' => ['a' => '1', 'b' => '2']]);
+
+        $overrides = $checker->ingest('d2.json', ['A' => 'y', 'B' => 1, 'Liste' => ['xml'], 'Zuordnung' => ['a' => '1', 'b' => '3']])['overrides'];
+
+        $this->assertSame([['A', null], ['Liste', null], ['Zuordnung', 'b']], array_map(fn (array $o): array => [$o['section'], $o['key']], $overrides));
+        $this->assertStringContainsString('(Skalarer Wert)', $checker->formatResults());
+    }
+
+    public function test_scalar_section_does_not_collide_with_keys_of_the_same_section(): void {
+        $checker = new ConfigDuplicateChecker;
+        $checker->ingest('a.json', ['S' => 'x']);
+
+        $overrides = $checker->ingest('b.json', ['S' => [['key' => 'file', 'value' => 'neu'], ['key' => ['a'], 'value' => 'v', 'enabled' => false]]])['overrides'];
+
+        $this->assertSame([], $overrides);
+    }
 }

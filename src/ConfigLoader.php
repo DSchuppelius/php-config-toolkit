@@ -16,6 +16,7 @@ use ConfigToolkit\Contracts\Interfaces\ConfigTypeInterface;
 use ERRORToolkit\Traits\ErrorLog;
 use Exception;
 use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * Klasse zum Laden und Verwalten von JSON-Konfigurationsdateien.
@@ -42,6 +43,13 @@ final class ConfigLoader {
     /** @var list<string> Speichert bereits geladene Konfigurationsdateien */
     protected array $loadedFiles = [];
     protected ConfigDuplicateChecker $duplicateChecker;
+    /**
+     * Beitrag jeder geladenen Datei in der Reihenfolge des Ladens. Beim erneuten Laden fällt
+     * der alte Beitrag weg, sonst blieben entfernte Schlüssel wirksam.
+     *
+     * @var array<string, array{parsed: array<string, mixed>, data: array<string, mixed>}>
+     */
+    private array $contributions = [];
 
     private function __construct(?LoggerInterface $logger = null) {
         $this->initializeLogger($logger);
@@ -116,7 +124,19 @@ final class ConfigLoader {
             return $this->logErrorAndReturn(false, $message);
         }
 
+        if (!is_array($data)) {
+            $message = "Konfigurationsdatei enthält kein JSON-Objekt: $realPath";
+            if ($throwException) {
+                $this->logErrorAndThrow(Exception::class, $message);
+            }
+            return $this->logErrorAndReturn(false, $message);
+        }
+
         try {
+            // Erst parsen: Eine Datei mit falscher Form darf auch den Herkunftsindex nicht ändern
+            $configType = $this->detectConfigType($data);
+            $parsedConfig = $configType->parse($data);
+
             // Duplikate innerhalb der Datei und Überschreibungen gegenüber bereits
             // geladenen Dateien inkrementell prüfen – ohne erneutes Lesen von der Platte.
             $ingest = $this->duplicateChecker->ingest($realPath, $data);
@@ -138,17 +158,22 @@ final class ConfigLoader {
                 $this->logWarning(sprintf(
                     "Überschreibung: Sektion '%s', Key '%s' erhält einen anderen Wert (Datei: %s -> %s)",
                     $override['section'],
-                    $override['key'] ?? '(Skalarer Wert)',
+                    $override['key'] ?? '(gesamte Sektion)',
                     basename($override['originalFile']),
                     basename($override['newFile'])
                 ));
             }
 
-            $configType = $this->detectConfigType($data);
-            $parsedConfig = $configType->parse($data);
-
             // Merge der Konfiguration, spätere Dateien überschreiben frühere
-            $this->config = array_replace_recursive($this->config, $parsedConfig);
+            if (isset($this->contributions[$realPath])) {
+                unset($this->contributions[$realPath]);
+                $this->config = [];
+                foreach ($this->contributions as $other) {
+                    $this->config = $this->mergeFile($this->config, $other['parsed'], $other['data']);
+                }
+            }
+            $this->contributions[$realPath] = ['parsed' => $parsedConfig, 'data' => $data];
+            $this->config = $this->mergeFile($this->config, $parsedConfig, $data);
 
             // Datei als geladen und als (für reload relevanter) Ausgangspfad merken
             if (!in_array($realPath, $this->loadedFiles, true)) {
@@ -159,13 +184,76 @@ final class ConfigLoader {
             }
 
             return $this->logDebugAndReturn(true, "Konfigurationsdatei: $realPath, mit Typ: " . get_class($configType) . " geladen");
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $this->logError("Fehler beim Laden der Konfigurationsdatei $realPath: " . $e->getMessage());
             if ($throwException) {
-                throw $e;
+                throw $e instanceof Exception ? $e : new Exception("Konfigurationsdatei hat eine ungültige Form: $realPath", 0, $e);
             }
             return false;
         }
+    }
+
+    /**
+     * Legt eine Datei über die bisherige Konfiguration: Benannte Schlüssel überschreiben
+     * einzeln, Listen (arguments, flache Listen, Werte vom Typ array) gelten als Ganzes -
+     * sonst bliebe von einer längeren Liste das Ende stehen.
+     *
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $parsed Geparste Datei
+     * @param array<string, mixed> $data Dieselbe Datei, wie sie im JSON steht
+     * @return array<string, mixed>
+     */
+    private function mergeFile(array $config, array $parsed, array $data): array {
+        foreach ($parsed as $section => $entries) {
+            $former = $config[$section] ?? null;
+            $raw = $data[$section] ?? null;
+            if (!is_array($entries) || !is_array($former) || (array_is_list($entries) && $entries === $raw)) {
+                $config[$section] = $entries;
+                continue;
+            }
+
+            foreach ($entries as $key => $value) {
+                // Executables stehen im JSON unter ihrem Namen, key/value-Einträge in einer Liste
+                if (isset($former[$key]) && is_array($value) && is_array($raw) && !array_is_list($raw) && is_array($raw[$key] ?? null)) {
+                    $value = $this->withoutOmittedLists($value, $raw[$key]);
+                }
+                $former[$key] = $this->mergeValue($former[$key] ?? null, $value);
+            }
+            $config[$section] = $former;
+        }
+
+        return $config;
+    }
+
+    /**
+     * Listenfelder, die im JSON fehlen, liefert der ConfigType als leere Liste. Sie dürfen die
+     * vorhandene Liste nicht löschen; das tut nur eine ausdrücklich leere.
+     *
+     * @param array<array-key, mixed> $executable
+     * @param array<array-key, mixed> $raw
+     * @return array<array-key, mixed>
+     */
+    private function withoutOmittedLists(array $executable, array $raw): array {
+        foreach ($executable as $field => $value) {
+            $name = ucfirst((string) $field);
+            if ($value === [] && !isset($raw[$field]) && !isset($raw["linux$name"]) && !isset($raw["windows$name"])) {
+                unset($executable[$field]);
+            }
+        }
+
+        return $executable;
+    }
+
+    private function mergeValue(mixed $former, mixed $value): mixed {
+        if (!is_array($former) || !is_array($value) || array_is_list($former) || array_is_list($value)) {
+            return $value;
+        }
+
+        foreach ($value as $key => $entry) {
+            $former[$key] = $this->mergeValue($former[$key] ?? null, $entry);
+        }
+
+        return $former;
     }
 
     /**
@@ -255,14 +343,29 @@ final class ConfigLoader {
 
     /**
      * Lädt alle zuvor geladenen Konfigurationsdateien erneut von der Platte.
+     *
+     * Alles oder nichts: Fehlt eine Datei oder ist sie gerade halb geschrieben, bleiben die
+     * bisherige Konfiguration und die Liste der Dateien bestehen, ein späterer Aufruf lädt sie alle.
+     *
+     * @throws Exception Wenn eine der Dateien fehlt oder ungültig ist
      */
     public function reload(): void {
         $files = $this->filePaths; // Snapshot der Ausgangspfade
+        $former = [$this->config, $this->loadedFiles, $this->contributions, clone $this->duplicateChecker];
+
         $this->config = [];
         $this->loadedFiles = [];   // Setzt die geladenen Dateien zurück
         $this->filePaths = [];     // wird beim erneuten Laden neu befüllt
+        $this->contributions = [];
         $this->duplicateChecker->reset(); // Setzt den Duplikat-Checker zurück
-        $this->loadConfigFiles($files, true, true);
+
+        try {
+            $this->loadConfigFiles($files, true, true);
+        } catch (Throwable $e) {
+            [$this->config, $this->loadedFiles, $this->contributions, $this->duplicateChecker] = $former;
+            $this->filePaths = $files;
+            throw $e;
+        }
     }
 
     /**
