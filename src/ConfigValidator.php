@@ -42,6 +42,10 @@ class ConfigValidator {
             self::logErrorAndThrow(Exception::class, "Fehler beim Parsen der JSON-Konfiguration: " . json_last_error_msg() . " ({$filePath})");
         }
 
+        if (!is_array($data)) {
+            self::logErrorAndThrow(Exception::class, "Konfigurationsdatei enthält kein JSON-Objekt: {$filePath}");
+        }
+
         // Zentrale Typ-Erkennung – stellt sicher, dass die ConfigType-Plugins geladen sind,
         // auch wenn zuvor kein ConfigLoader instanziiert wurde.
         $configType = ConfigTypeRegistry::detect($data, self::getLogger());

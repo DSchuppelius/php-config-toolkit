@@ -58,11 +58,7 @@ class PostmanConfigType extends ConfigTypeAbstract {
                 $this->logErrorAndThrow(Exception::class, "Fehlender 'key' in Postman-Konfigurationswerten.");
             }
 
-            $key = $item['key'];
-            $value = $item['value'] ?? null;
-            $type = $item['type'] ?? 'text';
-
-            $parsed['values'][$key] = $this->castValue($value, $type);
+            $parsed['values'][$item['key']] = $this->itemValue('values', $item);
         }
 
         return $parsed;
@@ -89,15 +85,20 @@ class PostmanConfigType extends ConfigTypeAbstract {
             $errors[] = "Fehlende oder ungültige 'values'-Struktur.";
         } else {
             foreach ($data['values'] as $index => $item) {
+                if (!is_array($item)) {
+                    $errors[] = "values[{$index}] muss ein Array sein.";
+                    continue;
+                }
                 if (!isset($item['key']) || !is_string($item['key'])) {
                     $errors[] = "Fehlender oder ungültiger 'key' in values[{$index}].";
                 }
-                if (!isset($item['value'])) {
+                if (!array_key_exists('value', $item)) {
                     $errors[] = "Fehlender 'value' in values[{$index}].";
                 }
                 if (isset($item['enabled']) && !is_bool($item['enabled'])) {
                     $errors[] = "Ungültiger 'enabled'-Wert in values[{$index}]. Muss bool sein.";
                 }
+                array_push($errors, ...$this->itemTypeErrors('values', $index, $item));
             }
         }
 

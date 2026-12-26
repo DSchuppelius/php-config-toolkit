@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
  *
  * Stellt sicher, dass durch Nutzer bestimmte Platzhalterwerte die Argumentstruktur
  * nicht verändern können (keine Shell-Operatoren/Redirects/Command-Injection),
- * während vertrauenswürdige Template-Konstrukte (Operatoren, '' -Sentinel) erhalten bleiben.
+ * während vertrauenswürdige Template-Konstrukte (Operatoren) erhalten bleiben.
  */
 class CommandBuilderSecurityTest extends TestCase {
     private string $tempConfig;
@@ -131,12 +131,20 @@ class CommandBuilderSecurityTest extends TestCase {
         $this->assertStringContainsString(escapeshellarg('file.pdf'), $command);
     }
 
-    public function test_empty_string_sentinel_is_preserved(): void {
+    public function test_empty_string_sentinel_is_preserved_in_legacy_mode(): void {
+        // Nur noch bei abgeschaltetem strengen Modus: Am Wert ist nicht zu erkennen, ob der
+        // Aufrufer ein leeres Argument meint oder ein Passwort aus zwei Anführungszeichen.
+        CommandBuilder::setStrictMode(false);
         $command = $this->builder()->build('encrypt', ['[UPASS]' => "''", '[INPUT]' => 'in.pdf']);
 
         $this->assertNotNull($command);
-        // Das Sentinel '' bleibt ein Shell-Leerstring-Token (nicht als 2-Zeichen-Passwort escaped).
         $this->assertStringContainsString(" '' ", $command);
+    }
+
+    public function test_empty_argument_is_requested_with_a_list(): void {
+        $command = $this->builder()->build('encrypt', ['[UPASS]' => [''], '[INPUT]' => 'in.pdf']);
+
+        $this->assertSame("'echo' '--encrypt' '' '--' 'in.pdf'", $command);
     }
 
     public function test_pre_escaped_multi_value_sequence_is_preserved(): void {

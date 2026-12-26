@@ -39,10 +39,10 @@ class StructuredConfigType extends ConfigTypeAbstract {
                         $this->logErrorAndThrow(Exception::class, "Fehlender 'key' in '{$section}'.");
                     }
 
-                    $parsed[$section][$item['key']] = $this->castValue($item['value'] ?? null, $item['type'] ?? 'text');
+                    $parsed[$section][$item['key']] = $this->itemValue($section, $item);
                 }
             } else {
-                $parsed[$section] = $this->castValue($items, 'text');
+                $parsed[$section] = $items ?? '';
             }
         }
 
@@ -109,6 +109,7 @@ class StructuredConfigType extends ConfigTypeAbstract {
                 if (!isset($item['enabled']) || !is_bool($item['enabled'])) {
                     $errors[] = "Fehlender oder ungültiger 'enabled' in '{$section}' an Index {$index}.";
                 }
+                array_push($errors, ...$this->itemTypeErrors($section, $index, $item));
             }
         }
 
@@ -125,7 +126,7 @@ class StructuredConfigType extends ConfigTypeAbstract {
         }
 
         foreach ($items as $item) {
-            if (!is_array($item) || !isset($item['key'], $item['value']) || !is_string($item['key'])) {
+            if (!is_array($item) || !isset($item['key']) || !array_key_exists('value', $item) || !is_string($item['key'])) {
                 return false;
             }
         }

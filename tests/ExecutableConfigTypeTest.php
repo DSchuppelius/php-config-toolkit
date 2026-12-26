@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use ConfigToolkit\ConfigTypes\ExecutableConfigType;
+use ConfigToolkit\ConfigTypes\{CrossPlatformExecutableConfigType, ExecutableConfigType};
+use ERRORToolkit\LoggerRegistry;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\{AbstractLogger, LogLevel};
+use Stringable;
 
 /**
  * Erweiterte Tests für ExecutableConfigType mit Fokus auf die neuen Funktionalitäten:
@@ -307,6 +311,7 @@ class ExecutableConfigTypeTest extends TestCase {
     /**
      * Testet die gezielte Suche nach Programmen indirekt über die Haupt-API
      */
+    #[Group('windows')]
     public function test_targeted_program_files_search(): void {
         if (!$this->isWindows) {
             $this->markTestSkipped('Dieser Test läuft nur unter Windows');
@@ -608,5 +613,75 @@ class ExecutableConfigTypeTest extends TestCase {
         $this->assertStringContainsString("'find_relative' => '/", $joined);
         $this->assertStringContainsString("'find_absolute' => '/usr/bin/sh'", $joined);
         $this->assertStringContainsString("'parse_ok' => true", $joined);
+    }
+
+    /**
+     * Elemente der Argumentlisten und die Felder beider Plattformen: Ein verschachteltes Array
+     * erreichte das Programm sonst als Wort "Array".
+     */
+    public function test_validate_reports_wrong_field_types(): void {
+        $errors = $this->withoutPhpWarnings(fn (): array => (new CrossPlatformExecutableConfigType)->validate([
+            'tools' => [
+                'liste' => ['path' => 'echo', 'arguments' => ['-a', ['b'], null, 5, true], 'files2Check' => [['x']]],
+                'plattform' => ['linuxPath' => 5, 'windowsPath' => ['x'], 'linuxArguments' => '-a', 'windowsDebugArguments' => [null], 'linuxFolders2Check' => 'x'],
+                'gut' => ['linuxPath' => 'echo', 'windowsPath' => 'echo', 'linuxArguments' => ['-n', 5, 1.5], 'windowsArguments' => []],
+            ],
+        ]));
+
+        $report = implode("\n", $errors);
+        foreach ([1, 2, 4] as $index) {
+            $this->assertStringContainsString("an Index {$index} in 'arguments' für 'liste'", $report);
+        }
+        $this->assertStringContainsString("an Index 0 in 'files2Check' für 'liste'", $report);
+        $this->assertStringContainsString("an Index 0 in 'windowsDebugArguments' für 'plattform'", $report);
+        foreach (['linuxPath', 'windowsPath', 'linuxArguments', 'linuxFolders2Check'] as $field) {
+            $this->assertStringContainsString("'{$field}' für 'plattform'", $report);
+        }
+        $this->assertStringNotContainsString("'gut'", $report);
+        $this->assertCount(9, $errors);
+    }
+
+    public function test_cross_platform_parse_ignores_and_reports_fields_of_the_wrong_type(): void {
+        $logger = new class extends AbstractLogger {
+            public string $warnings = '';
+
+            public function log($level, string|Stringable $message, array $context = []): void {
+                $this->warnings .= $level === LogLevel::WARNING ? "$message\n" : '';
+            }
+        };
+        LoggerRegistry::setLogger($logger);
+
+        try {
+            $parsed = $this->withoutPhpWarnings(fn (): array => (new CrossPlatformExecutableConfigType)->parse([
+                'tools' => ['x' => [
+                    'linuxPath' => 5, 'windowsPath' => 5,
+                    'linuxArguments' => '-a', 'windowsArguments' => '-a',
+                    'linuxDebugArguments' => 7, 'windowsDebugArguments' => 7,
+                    'linuxFiles2Check' => [['x']], 'windowsFiles2Check' => [['x']],
+                ]],
+            ]));
+        } finally {
+            LoggerRegistry::resetLogger();
+        }
+
+        $this->assertNull($parsed['tools']['x']['path']);
+        $this->assertSame([], $parsed['tools']['x']['arguments']);
+        $this->assertSame([], $parsed['tools']['x']['debugArguments']);
+        $this->assertStringContainsString("'linuxArguments' für 'x'", $logger->warnings);
+        $this->assertStringContainsString("'linuxPath' für 'x'", $logger->warnings);
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $call
+     * @return T
+     */
+    private function withoutPhpWarnings(callable $call): mixed {
+        set_error_handler(fn (int $level, string $message): bool => $this->fail("PHP-Meldung: $message"));
+        try {
+            return $call();
+        } finally {
+            restore_error_handler();
+        }
     }
 }

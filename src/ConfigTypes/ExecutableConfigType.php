@@ -91,6 +91,9 @@ class ExecutableConfigType extends ConfigTypeAbstract {
 
     protected bool $isWindows;
 
+    /** Felder mit Listen; je Feld gibt es die Varianten windows... und linux... */
+    private const LIST_FIELDS = ['arguments', 'debugArguments', 'files2Check', 'folders2Check'];
+
     /** Zeitgrenze in Sekunden für which/where. */
     protected const LOOKUP_TIMEOUT = 5.0;
 
@@ -122,6 +125,10 @@ class ExecutableConfigType extends ConfigTypeAbstract {
             foreach ($executables as $name => $executable) {
                 if (!is_array($executable)) {
                     continue;
+                }
+
+                foreach ($this->fieldErrors($category, $name, $executable) as $error) {
+                    $this->logWarning($error);
                 }
 
                 // WICHTIG: required robust normalisieren (bool/int/string)
@@ -246,25 +253,19 @@ class ExecutableConfigType extends ConfigTypeAbstract {
                     }
                 }
 
-                if (isset($executable['arguments']) && !is_array($executable['arguments'])) {
-                    $errors[] = "Ungültige 'arguments' für '{$name}' in '{$category}' - muss ein Array sein.";
-                }
+                array_push($errors, ...$this->fieldErrors($category, $name, $executable));
 
-                if (isset($executable['debugArguments']) && !is_array($executable['debugArguments'])) {
-                    $errors[] = "Ungültige 'debugArguments' für '{$name}' in '{$category}' - muss ein Array sein.";
-                }
-
-                $files2Check = $this->getFiles2Check($executable);
+                $files2Check = array_filter($this->getFiles2Check($executable), 'is_string');
                 foreach ($files2Check as $file) {
-                    $error = $this->getFileUsabilityError((string) $file);
+                    $error = $this->getFileUsabilityError($file);
                     if ($error !== null) {
                         $errors[] = "Datei '{$file}' für '{$name}' in '{$category}': {$error}";
                     }
                 }
 
-                $folders2Check = $this->getFolders2Check($executable);
+                $folders2Check = array_filter($this->getFolders2Check($executable), 'is_string');
                 foreach ($folders2Check as $folder) {
-                    $error = $this->getFolderUsabilityError((string) $folder);
+                    $error = $this->getFolderUsabilityError($folder);
                     if ($error !== null) {
                         $errors[] = "Ordner '{$folder}' für '{$name}' in '{$category}': {$error}";
                     }
@@ -278,6 +279,42 @@ class ExecutableConfigType extends ConfigTypeAbstract {
                     } elseif (!isset(self::SUPPORTED_INSTALLERS[strtolower($installer)])) {
                         $supportedList = implode(', ', array_keys(self::SUPPORTED_INSTALLERS));
                         $errors[] = "Unbekannter 'installer' '{$installer}' für '{$name}' in '{$category}'. Unterstützt: {$supportedList}";
+                    }
+                }
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * Prüft die Form von Pfaden und Listen, auch der Felder für das jeweils andere System:
+     * Eine Konfiguration wird oft nicht dort geschrieben, wo sie läuft.
+     *
+     * @param array<array-key, mixed> $executable
+     * @return list<string>
+     */
+    private function fieldErrors(int|string $category, int|string $name, array $executable): array {
+        $errors = [];
+
+        foreach (['path', 'windowsPath', 'linuxPath'] as $field) {
+            if (isset($executable[$field]) && !is_string($executable[$field])) {
+                $errors[] = "Ungültiger '{$field}' für '{$name}' in '{$category}' - muss ein String sein.";
+            }
+        }
+
+        foreach (self::LIST_FIELDS as $listField) {
+            $isArgument = str_ends_with(strtolower($listField), 'arguments');
+            foreach ([$listField, 'windows' . ucfirst($listField), 'linux' . ucfirst($listField)] as $field) {
+                $list = $executable[$field] ?? [];
+                if (!is_array($list)) {
+                    $errors[] = "Ungültige '{$field}' für '{$name}' in '{$category}' - muss ein Array sein.";
+                    continue;
+                }
+
+                foreach ($list as $index => $entry) {
+                    if (!is_string($entry) && !($isArgument && (is_int($entry) || is_float($entry)))) {
+                        $errors[] = "Ungültiger Eintrag an Index {$index} in '{$field}' für '{$name}' in '{$category}' - muss ein String sein.";
                     }
                 }
             }
@@ -396,10 +433,10 @@ class ExecutableConfigType extends ConfigTypeAbstract {
      */
     protected function checkRequiredFilesWithErrors(array $paths): array {
         $errors = [];
-        foreach ($paths as $path) {
-            $error = $this->getFileUsabilityError((string) $path);
+        foreach (array_filter($paths, 'is_string') as $path) {
+            $error = $this->getFileUsabilityError($path);
             if ($error !== null) {
-                $errors[(string) $path] = $error;
+                $errors[$path] = $error;
             }
         }
         return $errors;
@@ -414,10 +451,10 @@ class ExecutableConfigType extends ConfigTypeAbstract {
      */
     protected function checkRequiredFoldersWithErrors(array $paths): array {
         $errors = [];
-        foreach ($paths as $path) {
-            $error = $this->getFolderUsabilityError((string) $path);
+        foreach (array_filter($paths, 'is_string') as $path) {
+            $error = $this->getFolderUsabilityError($path);
             if ($error !== null) {
-                $errors[(string) $path] = $error;
+                $errors[$path] = $error;
             }
         }
         return $errors;

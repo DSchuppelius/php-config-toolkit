@@ -7,11 +7,23 @@
   displayDetailsOnTestsThatTriggerDeprecations="true"
   displayDetailsOnTestsThatTriggerErrors="true"
   displayDetailsOnTestsThatTriggerNotices="true"
-  displayDetailsOnTestsThatTriggerWarnings="true">
+  displayDetailsOnTestsThatTriggerWarnings="true"
+  beStrictAboutTestsThatDoNotTestAnything="true"
+  failOnDeprecation="true"
+  failOnNotice="true"
+  failOnPhpunitDeprecation="true"
+  failOnRisky="true"
+  failOnWarning="true">
   <testsuites>
     <testsuite name="Unit Tests">
       <directory>./tests</directory>
       <exclude>./tests/Contracts</exclude>
     </testsuite>
   </testsuites>
+  <!-- Meldungen aus vendor/ entscheiden die dortigen Pakete, nicht dieser Lauf -->
+  <source ignoreIndirectDeprecations="true" restrictNotices="true" restrictWarnings="true">
+    <include>
+      <directory>./src</directory>
+    </include>
+  </source>
 </phpunit>

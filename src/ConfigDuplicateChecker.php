@@ -48,6 +48,14 @@ class ConfigDuplicateChecker {
     protected array $valueOrigins = [];
 
     /**
+     * Ursprung der Sektionen, die als Ganzes gelten (Skalare und flache Listen). Getrennt von
+     * $valueOrigins, sonst gälten 'file' und 'value' dort als Keys der Sektion.
+     *
+     * @var array<array-key, array{file: string, value: mixed}>
+     */
+    private array $sectionOrigins = [];
+
+    /**
      * Konstruktor mit optionalem Logger.
      *
      * @param LoggerInterface|null $logger Optional ein PSR-3 Logger
@@ -112,11 +120,11 @@ class ConfigDuplicateChecker {
 
             $keysInSection = [];
             foreach ($items as $index => $item) {
-                if (!is_array($item) || !isset($item['key'])) {
+                $key = is_array($item) ? ($item['key'] ?? null) : null;
+                if (!is_string($key) && !is_int($key)) {
                     continue;
                 }
 
-                $key = $item['key'];
                 $isEnabled = $item['enabled'] ?? true;
 
                 if (isset($keysInSection[$key])) {
@@ -227,39 +235,41 @@ class ConfigDuplicateChecker {
         $overrides = [];
 
         foreach ($data as $section => $items) {
-            if (!is_array($items)) {
-                // Skalare Sektion
-                if (isset($this->valueOrigins[$section]) && !is_array($this->valueOrigins[$section])) {
+            if (!is_array($items) || $this->isFlatList($items)) {
+                $original = $this->sectionOrigins[$section] ?? null;
+                if ($original !== null && $original['value'] !== $items) {
                     $overrides[] = [
                         'section' => $section,
                         'key' => null,
-                        'originalFile' => $this->valueOrigins[$section]['file'],
-                        'originalValue' => $this->valueOrigins[$section]['value'],
+                        'originalFile' => $original['file'],
+                        'originalValue' => $original['value'],
                         'newFile' => $filePath,
                         'newValue' => $items,
                     ];
                 }
-                $this->valueOrigins[$section] = [
+                $this->sectionOrigins[$section] = [
                     'file' => $filePath,
                     'value' => $items,
                 ];
                 continue;
             }
 
-            foreach ($items as $item) {
-                if (!is_array($item) || !isset($item['key'])) {
+            $isNamed = !array_is_list($items);
+            foreach ($items as $name => $item) {
+                if (is_array($item) && isset($item['key'])) {
+                    $key = $item['key'];
+                    // Nur aktivierte Einträge prüfen
+                    if (!($item['enabled'] ?? true) || (!is_string($key) && !is_int($key))) {
+                        continue;
+                    }
+                    $value = $item['value'] ?? null;
+                } elseif ($isNamed) {
+                    // Executables und Zuordnungen haben keinen 'key', sie stehen unter ihrem Namen
+                    $key = $name;
+                    $value = $item;
+                } else {
                     continue;
                 }
-
-                $key = $item['key'];
-                $isEnabled = $item['enabled'] ?? true;
-
-                // Nur aktivierte Einträge prüfen
-                if (!$isEnabled) {
-                    continue;
-                }
-
-                $value = $item['value'] ?? null;
 
                 // Prüfe, ob dieser Key bereits existiert
                 if (isset($this->valueOrigins[$section][$key])) {
@@ -287,6 +297,15 @@ class ConfigDuplicateChecker {
         }
 
         return $overrides;
+    }
+
+    /**
+     * Ob die Sektion eine Liste einfacher Werte ist - der ConfigLoader ersetzt sie als Ganzes.
+     *
+     * @param array<array-key, mixed> $items
+     */
+    private function isFlatList(array $items): bool {
+        return $items !== [] && array_is_list($items) && array_filter($items, 'is_array') === [];
     }
 
     /**
@@ -346,6 +365,7 @@ class ConfigDuplicateChecker {
         $this->duplicates = [];
         $this->overrides = [];
         $this->valueOrigins = [];
+        $this->sectionOrigins = [];
     }
 
     /**
@@ -375,7 +395,7 @@ class ConfigDuplicateChecker {
         if (!empty($this->overrides)) {
             $output[] = "=== ÜBERSCHREIBUNGEN ZWISCHEN DATEIEN ===";
             foreach ($this->overrides as $override) {
-                $keyInfo = $override['key'] !== null ? "Key: '{$override['key']}'" : "(Skalarer Wert)";
+                $keyInfo = $override['key'] !== null ? "Key: '{$override['key']}'" : (is_array($override['newValue']) ? '(Liste)' : '(Skalarer Wert)');
                 $output[] = sprintf(
                     "  Sektion: %s\n  %s\n  Original: %s (Datei: %s)\n  Überschrieben mit: %s (Datei: %s)\n",
                     $override['section'],

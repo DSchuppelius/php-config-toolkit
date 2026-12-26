@@ -106,7 +106,7 @@ class CrossPlatformExecutableConfigType extends ExecutableConfigType {
             ? ($executable['windowsPath'] ?? $executable['path'] ?? null)
             : ($executable['linuxPath'] ?? $executable['path'] ?? null);
 
-        return parent::findExecutablePath($path);
+        return is_string($path) ? parent::findExecutablePath($path) : null;
     }
 
     /**
@@ -116,9 +116,13 @@ class CrossPlatformExecutableConfigType extends ExecutableConfigType {
      * @return array<mixed>
      */
     protected function getArguments(array $executable): array {
-        return $this->isWindows
-            ? ($executable['windowsArguments'] ?? $executable['arguments'] ?? [])
-            : ($executable['linuxArguments'] ?? $executable['arguments'] ?? []);
+        $platformKey = $this->isWindows ? 'windowsArguments' : 'linuxArguments';
+
+        if (isset($executable[$platformKey]) && is_array($executable[$platformKey])) {
+            return $executable[$platformKey];
+        }
+
+        return parent::getArguments($executable);
     }
 
     /**
@@ -128,8 +132,12 @@ class CrossPlatformExecutableConfigType extends ExecutableConfigType {
      * @return array<mixed>
      */
     protected function getDebugArguments(array $executable): array {
-        return $this->isWindows
-            ? ($executable['windowsDebugArguments'] ?? $executable['debugArguments'] ?? [])
-            : ($executable['linuxDebugArguments'] ?? $executable['debugArguments'] ?? []);
+        $platformKey = $this->isWindows ? 'windowsDebugArguments' : 'linuxDebugArguments';
+
+        if (isset($executable[$platformKey]) && is_array($executable[$platformKey])) {
+            return $executable[$platformKey];
+        }
+
+        return parent::getDebugArguments($executable);
     }
 }

@@ -39,7 +39,8 @@
     },
     "require": {
         "php": ">=8.2 <8.7",
-        "dschuppelius/php-error-toolkit": "^2.8.1"
+        "dschuppelius/php-error-toolkit": "^2.8.1",
+        "psr/log": "^3.0"
     },
     "conflict": {
         "daniel-jorg-schuppelius/php-pdf-toolkit": "<0.34.0",

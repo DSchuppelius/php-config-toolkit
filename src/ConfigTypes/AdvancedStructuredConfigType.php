@@ -97,6 +97,7 @@ class AdvancedStructuredConfigType extends StructuredConfigType {
                 if (!isset($item['enabled']) || !is_bool($item['enabled'])) {
                     $errors[] = "Fehlender oder ungültiger 'enabled' in '{$section}' an Index {$index}.";
                 }
+                array_push($errors, ...$this->itemTypeErrors($section, $index, $item));
             }
         }
 
@@ -121,7 +122,7 @@ class AdvancedStructuredConfigType extends StructuredConfigType {
                 $this->logErrorAndThrow(Exception::class, "Fehlender 'key' in '{$section}'.");
             }
 
-            $result[$item['key']] = $this->castValue($item['value'] ?? null, $item['type'] ?? 'text');
+            $result[$item['key']] = $this->itemValue($section, $item);
         }
 
         return $result;
