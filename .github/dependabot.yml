@@ -5,6 +5,13 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # PHPUnit 13 verlangt PHP 8.4.1, unterstuetzt wird hier ab PHP 8.2. Ohne diese
+    # Regel scheitert der Versuch jede Woche im Dependabot-Lauf. Sicherheits-
+    # updates sind davon nicht betroffen. Entfaellt mit der Anhebung der PHP-Version.
+    ignore:
+      - dependency-name: "phpunit/phpunit"
+        update-types:
+          - "version-update:semver-major"
 
   # Die Actions in .github/workflows sind per Commit-SHA gepinnt (Befund
   # S8-07). Dependabot hebt SHA und Versionskommentar gemeinsam an, alle
